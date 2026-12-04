@@ -9,10 +9,12 @@ Enable **wireless Apple CarPlay and Android Auto** on compatible Audi MHI2Q MMI 
 | Component | Version |
 |---|---|
 | MMI Platform | Audi MHI2Q |
-| MMI Software | 3638 |
-| MU Version | 0917 |
+| MMI Software | 3638 / 5092 |
+| MU Version | 0917 / 1329 |
 
-**Current release:** MHI2Q 3638 / MU 0917
+**Current release:** Altscreen and MFI software component are left out. Will be released on later stage.
+
+**Apple spatial audio** I do plan to merge Luka code but as i dont have B&O system at hand i might not be able to make the same level of testing as i did here.
 
 ## Prerequisites
 

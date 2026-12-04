@@ -84,6 +84,12 @@
 #                libaawusb.so + LD_PRELOAD libaawmcc.so, execs
 #                stock/smartphone_integrator
 #   mm-ipod      (NVIDIA only) RGI-H shim -> librgi_hook.so, execs mm-ipod.orig
+# Merged hook pack (QC; "create_tar.bat hook", mhi2q_hook): ONE image per process
+# instead of those libraries - /mnt/app/eso/lib/libmhi2q_dio.so (rgi, cpproxy, wcprx),
+# libmhi2q_gal.so (aaproxy, aawusb), libmhi2q_si.so (aawusb, aawmcc), libmhi2q_bt.so
+# (bthook). The same wrappers use an image whenever it is there (HOOK_MODULES = the
+# modules of the active parts), the separate libraries otherwise or with
+# /mnt/ota/app/hook_legacy. A hook pack is complete: a second pack (SF_PACK2) is not used.
 # Each wrapper must carry one of the MOD_TAGS texts, so it is never taken
 # as stock. A wrapper is linked only if the pack holds it.
 #
@@ -139,6 +145,7 @@ DISABLE="${SF_DISABLE:-/mnt/ota/app/.sf_disable}"
 MARKER="${SF_MARKER:-/tmp/AltScreenStarted}"   # lsd.sh waits for this
 WCP_BOOT=/mnt/ota/wcp/wcp-boot.sh
 AAW_BOOT=/mnt/ota/wcp/aaw-boot.sh
+HOOK_IMG_DIO=/mnt/app/eso/lib/libmhi2q_dio.so   # in every merged hook pack (mhi2q_hook)
 SELF="$0"                       # this script (the crash watch runs as "$SELF crashwatch")
 
 # Platform: NVIDIA (MHI2, H) has mm-ipod, QC (MHI2Q) has none.
@@ -175,12 +182,18 @@ $PLAT_FILES
 /mnt/app/eso/lib/libcpproxy.so
 /mnt/app/eso/lib/libaawusb.so
 /mnt/app/eso/lib/libaawmcc.so
+/mnt/app/eso/lib/libmhi2q_dio.so
+/mnt/app/eso/lib/libmhi2q_gal.so
+/mnt/app/eso/lib/libmhi2q_si.so
+/mnt/app/eso/lib/libmhi2q_bt.so
 /mnt/app/eso/hmi/lib
 /mnt/app/eso/hmi/lsd/jars/RGI.jar
 /mnt/app/eso/hmi/lsd/jars/AltScreen.jar
 /mnt/app/eso/hmi/lsd/jars/WCP.jar
+/mnt/app/eso/hmi/lsd/jars/Touch.jar
 /mnt/app/eso/hmi/lsd/hmi_startup.json
 /mnt/app/eso/telephone/start-ap.sh
+${SF_DIO_JSON:-/etc/eso/production/dio_manager.json}
 "
 
 # Four mod parts, in two packs (both may be installed):
@@ -193,22 +206,32 @@ $PLAT_FILES
 #              It uses the wireless part's libbthook (Android Auto Bluetooth channel)
 #              and access point.
 #   AltScreen.tar.gz = AltScreen + RGI      wcp.tar.gz = RGI + wireless + aaw
+#   hook pack (one AltScreen.tar.gz): wired (= RGI) + any of AltScreen, wcp, aaw
 # A linked path belongs to a part by where it is (any pack layout works the same).
-# Shared: the dio_manager and gal wrappers (they preload per active part), the stock
-# copies, the HMI startup file.
+# Shared: the dio_manager and gal wrappers (they preload per active part), the dio and
+# gal images, the stock copies, the HMI startup file.
+# wifi (linked while wireless CarPlay OR wireless Android Auto is on): the btstack
+# wrapper, libmhi2q_bt.so, start-ap.sh (access point), WCP.jar (Wi-Fi on, hotspot note),
+# the Wi-Fi driver - so a hook pack with aaw and without wcp has its Bluetooth channel
+# and access point. (A separate libbthook.so stays wcp: it carries the iAP2 channel.)
 # /mnt/ota/app/altscreen_off, rgi_off, wcp_off or aaw_off leaves that part's paths
 # unlinked (stock); start writes "v3 <active parts>" to /tmp/.sf_features for the
 # wrappers and the HMI (no Smartphone Cluster without the AltScreen part).
 # Sets _FT: altscreen | rgi | rgilib (RGI's files, librgi_hook also used by
 # wireless CarPlay: linked while RGI or wireless is on) | hmi (AltScreen.jar:
-# linked while AltScreen or RGI is on) | wcp | aaw | shared.
+# linked while AltScreen or RGI is on) | wcp | aaw | wifi | shared | mfi (the local MFi
+# files: identity, shim, dio_manager.json - linked only while /mnt/ota/app/mfi_local exists).
 FEATURES=/tmp/.sf_features
 feature_of()
 {
     case "$1" in
-        /mnt/ota/wcp/aawd|/mnt/ota/wcp/aaw-boot.sh|/mnt/app/eso/bin/apps/smartphone_integrator|/mnt/app/eso/lib/libaawusb.so|/mnt/app/eso/lib/libaawmcc.so)
+        /mnt/ota/wcp/aawd|/mnt/ota/wcp/aaw-boot.sh|/mnt/app/eso/bin/apps/smartphone_integrator|/mnt/app/eso/lib/libaawusb.so|/mnt/app/eso/lib/libaawmcc.so|/mnt/app/eso/lib/libmhi2q_si.so)
             _FT=aaw ;;
-        /mnt/ota/wcp/*|/mnt/app/eso/bin/apps/btstack|/mnt/app/eso/telephone/start-ap.sh|/mnt/app/eso/hmi/lsd/jars/WCP.jar)
+        /mnt/ota/wcp/mfi/*|"$MFI_SHIM"|"$DIO_JSON")
+            _FT=mfi ;;         # local MFi: linked only with /mnt/ota/app/mfi_local (QC)
+        /mnt/app/eso/bin/apps/btstack|/mnt/app/eso/lib/libmhi2q_bt.so|/mnt/app/eso/telephone/start-ap.sh|/mnt/app/eso/hmi/lsd/jars/WCP.jar|/mnt/ota/wcp/drv/*)
+            _FT=wifi ;;        # wireless CarPlay and wireless Android Auto
+        /mnt/ota/wcp/*)
             _FT=wcp ;;
         /mnt/app/eso/hmi/lsd/jars/RGI.jar)
             _FT=rgi ;;
@@ -216,7 +239,7 @@ feature_of()
             _FT=hmi ;;         # the patched HMI classes: RGI and the cluster map both use them
         /mnt/app/eso/hmi/lib)
             _FT=rgilib ;;      # RGI's, but wireless needs librgi_hook from it too
-        /mnt/app/eso/bin/apps/dio_manager|/mnt/app/eso/bin/apps/gal|/mnt/app/eso/bin/apps/stock|/mnt/app/eso/bin/apps/stock/*|/mnt/app/eso/hmi/lsd/hmi_startup.json)
+        /mnt/app/eso/bin/apps/dio_manager|/mnt/app/eso/bin/apps/gal|/mnt/app/eso/bin/apps/stock|/mnt/app/eso/bin/apps/stock/*|/mnt/app/eso/hmi/lsd/hmi_startup.json|/mnt/app/eso/lib/libmhi2q_dio.so|/mnt/app/eso/lib/libmhi2q_gal.so)
             _FT=shared ;;
         *)  _FT=altscreen ;;
     esac
@@ -298,6 +321,146 @@ ${_HIND}\"start_asynchron\": true/" "$_HF" > "$_HO.new" 2>/dev/null
     fi
     mv -f "$_HO.new" "$_HO" && echo "$_HSUM" > "$_HO.src" || { rm -f "$_HO.new" "$_HO"; _HS="could not write $_HO"; return; }
     echo "  HMI startup file made from $HMI_JXE ($HMI_ENTRY): TerminalMode media dependency asynchronous"
+}
+
+# Local (offline) MFi: the pack's i2cmfi_shim serves /dev/i2cmfi with the offline identity
+# (mnt/ota/wcp/mfi/certificate.p7b, identity.pk8). dio_manager (Cinemo) finds the MFi chip
+# through the "auth" URL in /etc/eso/production/dio_manager.json - stock
+# i2c:///dev/i2c8:17?sclock=50000&txn=1, the board's chip. For the local MFi that URL names
+# /dev/i2cmfi instead. local_mfi_make copies the firmware's file into the tree at the same
+# path and changes only that line; start links the copy over the firmware's file, which
+# stays as it is (like the stock copies in ORIG and the HMI startup file).
+# Only with the control file /mnt/ota/app/mfi_local: without it the copy is not made (and
+# removed if there is one) and dio_manager keeps the chip. "AltScreen.sh installmfi" creates
+# the control file and makes the copy; nothing else creates it (install does not). With the
+# control file the copy is made by installmfi and by prepare, and again at start whenever the
+# firmware's file changed (cksum). QC only (NVIDIA units have the chip itself on /dev/i2cmfi),
+# only while the pack has the shim; it belongs to the wireless part (wcp_off: stock too).
+# The control file also decides the links of the local MFi files: the identity
+# (/mnt/ota/wcp/mfi/*), the shim and the json are linked at start only while it exists.
+# Back to the chip: "AltScreen.sh removemfi" (control file and those links gone at once).
+# The shim has to be running before dio_manager starts (USB phone, wireless session) - with
+# the link and no shim, CarPlay authentication fails.
+DIO_JSON="${SF_DIO_JSON:-/etc/eso/production/dio_manager.json}"
+MFI_SHIM=/mnt/ota/wcp/i2cmfi_shim
+MFI_DEV=/dev/i2cmfi
+MFI_FLAG=/mnt/ota/app/mfi_local
+DIO_AUTH_OLD='i2c:///dev/i2c8:17?sclock=50000&txn=1'
+DIO_AUTH_NEW='i2c:///dev/i2cmfi:17?sclock=50000&txn=1'
+
+# local_mfi_make <tree root>: <root>$DIO_JSON up to date, or removed.
+# Sets _LM: "" = ready to link, else why not.
+local_mfi_make()
+{
+    _LM=""
+    _LO="$1$DIO_JSON"
+    if [ "$PLAT" != QC ]; then
+        rm -f "$_LO" "$_LO.src"; _LM="not a QC unit"; return
+    fi
+    if [ ! -f "$MFI_FLAG" ]; then
+        rm -f "$_LO" "$_LO.src"; _LM="no $MFI_FLAG (local MFi not installed: $0 installmfi)"; return
+    fi
+    if [ ! -f "$1$MFI_SHIM" ]; then
+        rm -f "$_LO" "$_LO.src"; _LM="no $MFI_SHIM in the pack"; return
+    fi
+    if [ -L "$DIO_JSON" ]; then
+        # our copy is linked over it now: the firmware's file is hidden - keep the copy
+        if [ ! -f "$_LO" ] && [ "$1" != "$ROOT" ] && [ -f "$ROOT$DIO_JSON" ]; then
+            mkdir -p "${_LO%/*}" 2>/dev/null
+            cp -p "$ROOT$DIO_JSON" "$_LO" && cp -p "$ROOT$DIO_JSON.src" "$_LO.src" 2>/dev/null
+        fi
+        [ -f "$_LO" ] || _LM="$DIO_JSON is a link now - made at the next start"
+        return
+    fi
+    if [ ! -f "$DIO_JSON" ]; then
+        rm -f "$_LO" "$_LO.src"; _LM="no $DIO_JSON"; return
+    fi
+    _LSUM=$(cksum < "$DIO_JSON")
+    if [ -f "$_LO" ] && [ "$(cat "$_LO.src" 2>/dev/null)" = "$_LSUM" ]; then return; fi
+    rm -f "$_LO" "$_LO.src"
+    # exactly one "auth" line, with the stock URL
+    _LN=$(grep -n '"auth"' "$DIO_JSON" | grep -F "$DIO_AUTH_OLD" | sed -n '1s/:.*//p')
+    _LC=$(grep -F "$DIO_AUTH_OLD" "$DIO_JSON" | grep -c '"auth"')
+    if [ -z "$_LN" ] || [ "$_LC" != 1 ]; then
+        _LM="stock file not as expected (not exactly one \"auth\" line with $DIO_AUTH_OLD)"; return
+    fi
+    mkdir -p "${_LO%/*}" 2>/dev/null
+    # only the device in that one line; the rest of the line (spacing, CR) stays
+    sed "${_LN}s|i2c:///dev/i2c8:17|i2c:///dev/i2cmfi:17|" "$DIO_JSON" > "$_LO.new" 2>/dev/null
+    # check: same lines, 2 bytes more, that line on /dev/i2cmfi, one stock URL less
+    if [ "$(( $(wc -l < "$_LO.new") ))" != "$(( $(wc -l < "$DIO_JSON") ))" ] ||
+       [ "$(( $(wc -c < "$_LO.new") ))" != "$(( $(wc -c < "$DIO_JSON") + 2 ))" ] ||
+       ! sed -n "${_LN}p" "$_LO.new" | grep -F "$DIO_AUTH_NEW" > /dev/null ||
+       [ "$(grep -cF "$DIO_AUTH_OLD" "$_LO.new")" != "$(( $(grep -cF "$DIO_AUTH_OLD" "$DIO_JSON") - 1 ))" ]; then
+        rm -f "$_LO.new"; _LM="could not make the file (check failed)"; return
+    fi
+    mv -f "$_LO.new" "$_LO" && echo "$_LSUM" > "$_LO.src" || { rm -f "$_LO.new" "$_LO"; _LM="could not write $_LO"; return; }
+    echo "  local MFi: $DIO_JSON copied to $_LO, auth -> $MFI_DEV (the firmware's file stays as it is)"
+}
+
+# remove_local_mfi ("AltScreen.sh removemfi"): the control file and the local MFi links go
+# now (the json, the shim, the identity), so dio_manager reads the firmware's file - the chip
+# on /dev/i2c8 - from its next start; the copy in the tree is removed. A running shim is not
+# stopped here.
+remove_local_mfi()
+{
+    echo ""
+    echo "local MFi: back to the MFi chip (/dev/i2c8)"
+    if [ -f "$MFI_FLAG" ]; then
+        rm -f "$MFI_FLAG" && echo "  removed $MFI_FLAG"
+    else
+        echo "  $MFI_FLAG was not set"
+    fi
+    _RN=0
+    if [ -f "$LINKSF" ]; then
+        while read _P; do
+            [ -n "$_P" ] || continue
+            feature_of "$_P"
+            [ "$_FT" = mfi ] || continue
+            if is_our_link "$_P"; then
+                rm -f "$_P" 2>/dev/null
+                if [ -L "$_P" ]; then echo "  ERROR could not remove link $_P"; else echo "  unlinked $_P"; _RN=$((_RN + 1)); fi
+            fi
+            if [ -f "$STATE" ] && grep -qFx "$_P" "$STATE"; then
+                grep -vFx "$_P" "$STATE" > "$STATE.new"; mv -f "$STATE.new" "$STATE"
+            fi
+        done < "$LINKSF"
+    fi
+    rm -f "$ROOT$DIO_JSON" "$ROOT$DIO_JSON.src"
+    [ "$_RN" = 0 ] && echo "  no local MFi links were active"
+    echo "  dio_manager uses the chip from its next start (USB phone / wireless session)"
+    return 0
+}
+
+# install_local_mfi ("AltScreen.sh installmfi"): creates the control file $MFI_FLAG, makes
+# the copy in the prepared tree; start links it and the local MFi files from then on (a tree
+# prepared before this existed gets the json's path added to links.txt). The only place the
+# control file is made.
+install_local_mfi()
+{
+    echo ""
+    echo "local MFi (dio_manager.json auth on $MFI_DEV):"
+    if [ "$PLAT" != QC ]; then
+        echo "  not a QC unit - nothing done ($MFI_FLAG not created)"
+        return 1
+    fi
+    if [ ! -f "$MFI_FLAG" ]; then
+        : > "$MFI_FLAG" || { echo "  ERROR: cannot create $MFI_FLAG"; return 1; }
+        echo "  created $MFI_FLAG"
+    fi
+    if [ ! -d "$ROOT" ] || [ ! -f "$LINKSF" ]; then
+        echo "  no prepared tree yet - the copy is made when start prepares it"
+        return 0
+    fi
+    local_mfi_make "$ROOT"
+    if [ -n "$_LM" ]; then
+        echo "  not made: $_LM"
+        return 0
+    fi
+    grep -qFx "$DIO_JSON" "$LINKSF" 2>/dev/null || echo "$DIO_JSON" >> "$LINKSF"
+    echo "  $ROOT$DIO_JSON ready - linked over $DIO_JSON from the next start"
+    [ -e "$MFI_DEV" ] || echo "  NOTE  $MFI_DEV does not exist now: $MFI_SHIM has to run before dio_manager starts"
+    return 0
 }
 
 # Stock binaries a wrapper starts: "<live path>:<path the wrapper execs>".
@@ -683,6 +846,7 @@ aaw_off|wireless Android Auto off
 aawusb_off|virtual-phone shim off (SI, gal)
 debug_aaw|wireless Android Auto logs on
 hmi_startup_off|stock HMI startup file (20 s wait)
+mfi_local|local MFi: identity, shim and dio_manager.json (auth on /dev/i2cmfi) linked (installmfi / removemfi)
 wcp_wifi_on|Wi-Fi switched on by the HMI (empty: once, "always": every start)
 wcp_keep_ipv6|Keep ipv6 add on WiFi (slow startup otherwise)
 hotspot_note|stock Wi-Fi hotspot data note also for CarPlay / Android Auto phones
@@ -693,6 +857,7 @@ debug_hook|hook and renderer logs
 debug_video|video bridge logs on
 debug_java|Java HMI logs on
 bthook_off|Bluetooth hook off, stock
+hook_legacy|separate hook libraries instead of the libmhi2q images (if the pack has them)
 bthook_test|Bluetooth hook logs only
 bthook_noask|BT address from stack
 bthook_nousbresume|no wireless after USB
@@ -715,6 +880,7 @@ rgd_swap_interval|renderer swap interval
 "
 CONTROL_TMP="
 /tmp/rgd_disable|route renderer not started
+/tmp/mhi2q_debug|hook images log their modules (/tmp/mhi2q_hook.log)
 /tmp/cpproxy_disable|cluster (libcpproxy) off
 /tmp/aaproxy_disable|AA cluster (libaaproxy) off
 /tmp/aawusb_off|virtual-phone shim off (SI, gal)
@@ -918,6 +1084,12 @@ prepare_tree()
     _STG="$BASE/root.pk"
     for _PK in "$PACK" "$PACK2"; do
         [ -f "$_PK" ] || continue
+        # a merged hook pack (libmhi2q_dio.so) is complete: an older second pack would bring
+        # its own wrappers and libraries over it (the later pack wins)
+        if [ "$_PK" = "$PACK2" ] && [ "$_PK" != "$PACK" ] && [ -f "$_NEW$HOOK_IMG_DIO" ]; then
+            echo "  NOTE  $PACK is a merged hook pack - $PACK2 not used (delete it)"
+            continue
+        fi
         case "$_PK" in
             *.tar) _Z="" ;;
             *)     _Z="z" ;;
@@ -952,6 +1124,11 @@ prepare_tree()
     rm -f "$_NEW$HMI_STARTUP"                   # an older pack may still carry a copy
     hmi_startup_make "$_NEW"
     [ -n "$_HS" ] && echo "  HMI startup file not made: $_HS (the HMI keeps its own)"
+
+    # local MFi: dio_manager.json with the auth on /dev/i2cmfi (not from a pack)
+    rm -f "$_NEW$DIO_JSON" "$_NEW$DIO_JSON.src"     # a pack never carries it
+    local_mfi_make "$_NEW"
+    [ -n "$_LM" ] && [ -f "$MFI_FLAG" ] && echo "  local MFi dio_manager.json not made: $_LM (dio_manager keeps the chip)"
 
     # mnt/ota/... (wireless CarPlay): linked file by file (see the header)
     : > "$BASE/ota.txt.new"
@@ -1218,8 +1395,22 @@ start_main()
     if [ "$HAVE_AAW" = 1 ]; then
         if [ "$ON_AAW" = 0 ]; then echo "Wireless Android Auto: off (/mnt/ota/app/aaw_off)"
         elif [ "$ON_WCP" = 1 ]; then echo "Wireless Android Auto: on"
+        elif grep -qFx /mnt/app/eso/lib/libmhi2q_bt.so "$LINKSF" 2>/dev/null; then
+            echo "Wireless Android Auto: on (without wireless CarPlay: libmhi2q_bt.so has the Bluetooth channel)"
         else echo "Wireless Android Auto: on, but the wireless part is off/missing - no Bluetooth handshake (bench use only)"
         fi
+    fi
+    if grep -qFx /mnt/app/eso/lib/libmhi2q_dio.so "$LINKSF" 2>/dev/null; then
+        if [ -f /mnt/ota/app/hook_legacy ]; then
+            echo "Hook: separate libraries (/mnt/ota/app/hook_legacy) - the libmhi2q images are not used"
+        else
+            echo "Hook: merged images (libmhi2q_*.so)"
+        fi
+    fi
+
+    if grep -qFx "$MFI_SHIM" "$LINKSF" 2>/dev/null; then
+        if [ "$PLAT" = QC ] && [ -f "$MFI_FLAG" ]; then echo "Local MFi: on ($MFI_FLAG)"
+        else echo "Local MFi: in the pack, not installed (no $MFI_FLAG) - dio_manager uses the chip"; fi
     fi
 
     # The links
@@ -1236,6 +1427,8 @@ start_main()
            { [ "$_FT" = hmi ] && [ "$ON_RGI" = 0 ] && [ "$ON_ALT" = 0 ]; } ||
            { [ "$_FT" = wcp ] && [ "$ON_WCP" = 0 ]; } ||
            { [ "$_FT" = aaw ] && [ "$ON_AAW" = 0 ]; } ||
+           { [ "$_FT" = wifi ] && [ "$ON_WCP" = 0 ] && [ "$ON_AAW" = 0 ]; } ||
+           { [ "$_FT" = mfi ] && { [ ! -f "$MFI_FLAG" ] || [ "$PLAT" != QC ]; }; } ||
            { [ "$_FT" = shared ] && [ "$ON_ALT" = 0 ] && [ "$ON_RGI" = 0 ] && [ "$ON_WCP" = 0 ] && [ "$ON_AAW" = 0 ]; }; then
             NOFF=$((NOFF + 1))
             continue
@@ -1251,6 +1444,15 @@ start_main()
                 NOFF=$((NOFF + 1))
                 continue
             fi
+        fi
+        if [ "$P" = "$DIO_JSON" ]; then
+            local_mfi_make "$ROOT"                  # again if the firmware's file changed
+            if [ -n "$_LM" ]; then
+                echo "  stock $DIO_JSON (MFi chip on /dev/i2c8): $_LM"
+                NOFF=$((NOFF + 1))
+                continue
+            fi
+            [ -e "$MFI_DEV" ] || echo "  NOTE  $DIO_JSON linked (auth on $MFI_DEV), but $MFI_DEV is not there yet - $MFI_SHIM must run before dio_manager"
         fi
         if [ ! -e "$ROOT$P" ]; then
             echo "  skip  $P (not in $ROOT - run: $0 prepare)"
@@ -1584,7 +1786,7 @@ install_hook()
     _HW=0
     while read _P; do
         feature_of "$_P"
-        [ "$_FT" = wcp ] && { _HW=1; break; }
+        case "$_FT" in wcp|wifi) _HW=1; break ;; esac
     done < "$LINKSF" 2>/dev/null
     if [ "$_HW" = 1 ] && [ ! -f /mnt/ota/app/wcp_wifi_on ]; then
         : > /mnt/ota/app/wcp_wifi_on && echo "Wi-Fi: switched on once at the next start (/mnt/ota/app/wcp_wifi_on)"
@@ -1653,6 +1855,9 @@ uninstall_hook()
 #                       uses 6031).  PERSISTENT change in $SF_FW_DIR - stock
 #                       copy kept once as <file>.rgi-stock.  Reboot to load.
 #   AltScreen.sh restorefw  put the stock pf files back
+#   AltScreen.sh ltefix     optional: the Wi-Fi hotspot's devices to the internet over
+#                       LTE (pf.ecm0.conf only, see fix_lte).  Reboot to load.
+#   AltScreen.sh restorelte take ltefix back
 #
 # If the unit keeps its pf files elsewhere:
 #   SF_FW_DIR=/path AltScreen.sh check
@@ -1939,6 +2144,152 @@ restore_firewall()
     done
     sync
     echo "REBOOT to load the stock rules."
+}
+
+# ---- LTE: the Wi-Fi hotspot's devices to the internet over the car's LTE (ltefix / restorelte)
+# pf.ecm0.conf is the rule set for the LTE module's link ecm0 ($ext_if = ecm0 there). Its stock
+# rules keep the hotspot's devices off the mobile data (anchors wlan_data, mmi_data, dns_data;
+# "keep state" on the way out of $wlan_if) and have no NAT from the Wi-Fi to ecm0. ltefix, in
+# pf.ecm0.conf only:
+#   - comments out the anchors wlan_data, mmi_data and dns_data;
+#   - "pass out quick on $wlan_if all keep state allow-opts" -> "... all allow-opts" (the old line
+#     kept below it, commented out);
+#   - adds "nat on $ext_if from any to any -> ($ext_if)" after "## NAT from WLAN to the internet",
+#     so the hotspot's traffic leaves through ecm0.
+# The file is changed as it is (the uap0 CarPlay block of fixfw stays); every line ltefix changes
+# or adds ends in "# rgi ltefix", so restorelte takes back exactly those. A file already changed
+# by hand the same way ("#anchor dns_data" there, no tag) is left alone. Optional, not part of
+# install. PERSISTENT change on /mnt/system, stock copy kept once as pf.ecm0.conf.rgi-lte-stock.
+# Reboot to load.
+LTE_PF="pf.ecm0.conf"
+LTE_TAG="  # rgi ltefix"
+LTE_NAT='nat on $ext_if from any to any -> ($ext_if)'
+LTE_PASS_OLD='pass out quick on $wlan_if all keep state allow-opts'
+LTE_PASS_NEW='pass out quick on $wlan_if all allow-opts'
+
+fix_lte()
+{
+    _P="$FW_DIR/$LTE_PF"
+    echo ""
+    echo "============================================================"
+    echo "pf: Wi-Fi hotspot to the internet over LTE (ecm0)  ($_P)"
+    echo "============================================================"
+    [ -f "$_P" ] || { echo "  ERROR: $_P not found (no LTE module on this unit, or set SF_FW_DIR)"; return 1; }
+    if grep '^#anchor dns_data' "$_P" >/dev/null 2>&1 && ! grep 'rgi ltefix' "$_P" >/dev/null 2>&1; then
+        echo "  ok   $_P already changed by hand (#anchor dns_data) - left as is"
+        return 0
+    fi
+    _EXT=$(grep '^ext_if' "$_P" 2>/dev/null | head -1)
+    [ -n "$_EXT" ] && echo "  $_EXT"
+    mount -uw /mnt/system 2>/dev/null
+    _TMP="$_P.rgi-new.$$"
+    : > "$_TMP" || { echo "  ERROR: cannot write $_TMP"; return 1; }
+    _HAVE_NAT=0; _NAT=0; _ANC=0; _PASS=0
+    file_has_line "$_P" "$LTE_NAT$LTE_TAG" && _HAVE_NAT=1
+    file_has_line "$_P" "$LTE_NAT" && _HAVE_NAT=1
+    while IFS= read -r _L || [ -n "$_L" ]; do
+        case "$_L" in
+            "#"*)
+                putline "$_L" >> "$_TMP" ;;
+            *"anchor wlan_data"*|*"anchor mmi_data"*|*"anchor dns_data"*)
+                putline "#$_L$LTE_TAG" >> "$_TMP"; _ANC=$((_ANC + 1)); continue ;;
+            *"$LTE_PASS_OLD"*)
+                putline "$LTE_PASS_NEW$LTE_TAG" >> "$_TMP"
+                putline "#$_L$LTE_TAG" >> "$_TMP"; _PASS=1; continue ;;
+            *)
+                putline "$_L" >> "$_TMP" ;;
+        esac
+        case "$_L" in
+            "## NAT from WLAN to the internet"*)
+                if [ "$_HAVE_NAT" = 0 ]; then putline "$LTE_NAT$LTE_TAG" >> "$_TMP"; _NAT=1; _HAVE_NAT=1; fi ;;
+        esac
+    done < "$_P"
+    if [ "$_HAVE_NAT" = 0 ]; then
+        echo "  ERROR: $_P has no \"## NAT from WLAN to the internet\" line for the NAT rule - left unchanged"
+        rm -f "$_TMP"; return 1
+    fi
+    if [ -x "$CMP" ] && "$CMP" -s "$_P" "$_TMP"; then
+        echo "  ok   $_P already up to date"; rm -f "$_TMP"; return 0
+    fi
+    if [ "$_ANC" = 0 ] && [ "$_PASS" = 0 ] && [ "$_NAT" = 0 ]; then
+        echo "  ok   $_P already up to date"; rm -f "$_TMP"; return 0
+    fi
+    if [ -x "$PFCTL" ]; then                          # parse-only check, nothing loaded
+        _ERR=$("$PFCTL" -nf "$_TMP" 2>&1); _RC=$?
+        if [ $_RC -ne 0 ]; then
+            # ecm0 only exists while the LTE link is up: pfctl then fails on it with
+            # "SIOCGIFMTU: No such device" whatever we change. If the unchanged file fails
+            # the very same way, the error is not ours - the file is written anyway.
+            _ERR0=$("$PFCTL" -nf "$_P" 2>&1); _RC0=$?
+            if [ $_RC0 -ne 0 ] && [ "$_ERR0" = "$_ERR" ]; then
+                echo "  note $_P cannot be fully checked now - the unchanged file fails the same way ($_ERR)"
+            else
+                echo "  ERROR: pfctl rejects the new $_P - left unchanged"; echo "$_ERR"
+                rm -f "$_TMP"; return 1
+            fi
+        fi
+    fi
+    if [ ! -f "$_P.rgi-lte-stock" ]; then
+        cp -p "$_P" "$_P.rgi-lte-stock" || { echo "  ERROR: backup of $_P failed"; rm -f "$_TMP"; return 1; }
+    fi
+    cat "$_TMP" > "$_P" || { echo "  ERROR: cannot write $_P"; rm -f "$_TMP"; return 1; }
+    rm -f "$_TMP"
+    sync
+    echo "  fixed $_P: $_ANC anchor(s) commented out, wlan pass-out without keep state: $_PASS, NAT to \$ext_if added: $_NAT"
+    echo ""
+    echo "Copy before: $_P.rgi-lte-stock.  REBOOT to load the new rules.  Undo: $0 restorelte"
+    return 0
+}
+
+restore_lte()
+{
+    _P="$FW_DIR/$LTE_PF"
+    echo ""
+    echo "pf: taking back ltefix in $_P"
+    [ -f "$_P" ] || { echo "  $_P not found"; return 1; }
+    if ! grep 'rgi ltefix' "$_P" >/dev/null 2>&1; then
+        if grep '^#anchor dns_data' "$_P" >/dev/null 2>&1; then
+            echo "  $_P was changed by hand, not by ltefix - left as is (its own copy, e.g. $_P.back, puts it back)"
+        else
+            echo "  $_P has no ltefix changes"
+        fi
+        return 0
+    fi
+    mount -uw /mnt/system 2>/dev/null
+    _TMP="$_P.rgi-new.$$"
+    : > "$_TMP" || { echo "  ERROR: cannot write $_TMP"; return 1; }
+    while IFS= read -r _L || [ -n "$_L" ]; do
+        case "$_L" in
+            *"$LTE_TAG")
+                _B=${_L%"$LTE_TAG"}
+                case "$_B" in
+                    "#"*) putline "${_B#\#}" >> "$_TMP" ;;    # commented out by ltefix: back as it was
+                    *) ;;                                        # added by ltefix: dropped
+                esac ;;
+            *)
+                putline "$_L" >> "$_TMP" ;;
+        esac
+    done < "$_P"
+    cat "$_TMP" > "$_P" || { echo "  ERROR: cannot write $_P"; rm -f "$_TMP"; return 1; }
+    rm -f "$_TMP"
+    sync
+    echo "  restored $_P (ltefix lines taken back)"
+    echo "REBOOT to load the rules."
+}
+
+check_lte()
+{
+    _P="$FW_DIR/$LTE_PF"
+    [ -f "$_P" ] || return 0
+    echo ""
+    echo "--- firewall (Wi-Fi hotspot over LTE, ecm0 - optional) ---"
+    if grep 'rgi ltefix' "$_P" >/dev/null 2>&1; then
+        ok "$_P: ltefix in (hotspot devices to the internet over LTE)"
+    elif grep '^#anchor dns_data' "$_P" >/dev/null 2>&1; then
+        ok "$_P: changed by hand the same way (#anchor dns_data)"
+    else
+        echo "  info  $_P: stock hotspot rules (optional: $0 ltefix)"
+    fi
 }
 
 # ============================================================
@@ -2471,6 +2822,27 @@ check_file()
 
 size_of() { wc -c < "$1" 2>/dev/null | (read n; echo $((n + 0))); }
 
+# Merged hook images (mhi2q_hook): $1 = image, $2 = module names to look for; prints those
+# the image was built with (its tag "MHI2Q_HOOK image=dio modules=rgi,cpproxy,wcprx parts=...",
+# read with strings: QNX grep does not search binaries), "?" without a strings tool
+hook_mods()
+{
+    type strings >/dev/null 2>&1 || { echo "?"; return; }
+    _HT=$(strings "$1" 2>/dev/null | grep '^MHI2Q_HOOK ' | head -1)
+    _HL=${_HT#*modules=}; _HL=${_HL%% *}
+    _HM=""
+    [ -n "$_HT" ] && for _M in $2; do
+        case ",$_HL," in *",$_M,"*) _HM="$_HM $_M" ;; esac
+    done
+    echo "${_HM# }"
+}
+# HOOK_IMG=1: the wrappers use the images (there, and no /mnt/ota/app/hook_legacy)
+hook_img_mode()
+{
+    HOOK_IMG=0
+    [ -f "$HOOK_IMG_DIO" ] && [ ! -f /mnt/ota/app/hook_legacy ] && HOOK_IMG=1
+}
+
 # Known files (POSIX cksum "crc size name"). Add lines from the unit:
 #   cksum /mnt/app/eso/lib/libairplay.so  ->  <crc> <size> libairplay-3346-STOCK
 # "-STOCK" = ok, "-patched(<lib>)" = fail. A file not listed here is
@@ -2567,6 +2939,20 @@ check_setup()
         echo "  -     HMI startup file: stock (not made - see the start log)"
     fi
 
+    if [ -L "$DIO_JSON" ]; then
+        if [ -e "$MFI_DEV" ]; then
+            ok "dio_manager.json: ours (MFi auth on $MFI_DEV - local MFi)"
+        else
+            warn "dio_manager.json: ours (MFi auth on $MFI_DEV), but $MFI_DEV does not exist - is $MFI_SHIM running? CarPlay authentication fails without it"
+        fi
+    elif [ -f "$MFI_FLAG" ]; then
+        if [ -f "$ROOT$DIO_JSON" ]; then
+            warn "dio_manager.json: $MFI_FLAG is set, the copy is made, but not linked yet - active from the next start"
+        else
+            warn "dio_manager.json: $MFI_FLAG is set, but the copy is not made - see the start log"
+        fi
+    fi
+
     echo ""
     echo "--- prepared tree ---"
     if [ -f "$PACK" ]; then ok "pack $PACK"; elif [ -f "$PACK2" ]; then ok "only the wireless pack ($PACK2)"; else warn "no pack in /mnt/ota/app (the prepared tree still works)"; fi
@@ -2603,7 +2989,10 @@ check_setup()
     if [ -f "$STATE" ]; then
         ok "overlay active ($(grep -c . "$STATE") links)"
         for P in $(cat "$LINKSF" 2>/dev/null); do
-            if is_our_link "$P"; then
+            feature_of "$P"
+            if [ "$_FT" = mfi ] && [ ! -f "$MFI_FLAG" ] && ! is_our_link "$P"; then
+                echo "  off   $P (local MFi not installed - no $MFI_FLAG)"
+            elif is_our_link "$P"; then
                 ok "$P"
             elif grep -qFx "$P" "$STATE"; then
                 fail "$P was linked at start but is not now"
@@ -2622,10 +3011,41 @@ check_setup()
     done
 
     echo ""
+    hook_img_mode
+    _HMD=""; _HMG=""
+    if [ -f "$HOOK_IMG_DIO" ]; then
+        echo "--- merged hook images (mhi2q_hook) ---"
+        if [ "$HOOK_IMG" = 1 ]; then ok "the wrappers use the images"
+        else warn "/mnt/ota/app/hook_legacy: the wrappers use the separate libraries (if the pack has them)"; fi
+        for _I in dio:"rgi cpproxy wcprx" gal:"aaproxy aawusb" si:"aawusb aawmcc" bt:"bthook"; do
+            _IN=${_I%%:*}; _IF=/mnt/app/eso/lib/libmhi2q_$_IN.so
+            [ -f "$_IF" ] || { echo "        libmhi2q_$_IN.so: not in this pack"; continue; }
+            _IMS=$(hook_mods "$_IF" "${_I#*:}")
+            if [ "$_IMS" = "?" ]; then echo "        libmhi2q_$_IN.so: there (no strings tool - modules not listed)"
+            elif [ -n "$_IMS" ]; then ok "libmhi2q_$_IN.so: modules $_IMS"
+            else fail "libmhi2q_$_IN.so has no build tag (not a mhi2q_hook image?)"; fi
+            [ "$_IN" = dio ] && _HMD=" $_IMS "
+            [ "$_IN" = gal ] && _HMG=" $_IMS "
+        done
+        case "$_HMD" in *" rgi "*|" ? ") ;; *) fail "libmhi2q_dio.so without module rgi" ;; esac
+        for _W in /mnt/app/eso/bin/apps/dio_manager:libmhi2q_dio.so /mnt/app/eso/bin/apps/gal:libmhi2q_gal.so \
+                  /mnt/app/eso/bin/apps/smartphone_integrator:libmhi2q_si.so /mnt/app/eso/bin/apps/btstack:libmhi2q_bt.so; do
+            _WF=${_W%%:*}; _WI=${_W#*:}
+            [ -f "/mnt/app/eso/lib/$_WI" ] || continue
+            grep -E "$MOD_TAGS" "$_WF" >/dev/null 2>&1 || continue      # not linked: reported below
+            grep "$_WI" "$_WF" >/dev/null 2>&1 || \
+                fail "${_WF##*/} wrapper does not know $_WI (older wrapper - it preloads the separate libraries)"
+        done
+        echo ""
+    fi
     echo "--- RGI files ---"
     L=/mnt/app/eso/hmi/lib
     J=/mnt/app/eso/hmi/lsd/jars
-    check_file $RGI_DIR/librgi_hook.so      "RGI hook"
+    if [ "$HOOK_IMG" = 1 ]; then
+        echo "        RGI hook: module rgi of libmhi2q_dio.so"
+    else
+        check_file $RGI_DIR/librgi_hook.so      "RGI hook"
+    fi
     check_file $RGI_DIR/maneuver_render     "renderer"
     check_file $RGI_DIR/rgi_render_sup.sh   "renderer supervisor"
     if [ "$PLAT" = NV ]; then
@@ -2646,8 +3066,15 @@ check_setup()
     echo "--- projection (preload) ---"
     check_file /mnt/app/eso/bin/vidcp          "vidcp"
     check_file /mnt/app/eso/bin/vidaa          "vidaa"
+    if [ "$HOOK_IMG" = 1 ]; then
+        case "$_HMD" in *" cpproxy "*|" ? ") ok "libcpproxy: module cpproxy of libmhi2q_dio.so" ;;
+                        *) fail "libmhi2q_dio.so has no module cpproxy (hook build without alt) - no CarPlay cluster screen" ;; esac
+        case "$_HMG" in *" aaproxy "*|" ? ") ok "libaaproxy: module aaproxy of libmhi2q_gal.so" ;;
+                        *) fail "no libmhi2q_gal.so with module aaproxy (hook build without alt) - no Android Auto cluster screen" ;; esac
+    else
     check_file /mnt/app/eso/lib/libcpproxy.so  "libcpproxy.so (CarPlay cluster, preloaded)"
     check_file /mnt/app/eso/lib/libaaproxy.so  "libaaproxy.so (Android Auto cluster, preloaded)"
+    fi
 
     D=/mnt/app/eso/bin/apps/dio_manager
     if grep -E "$MOD_TAGS" "$D" >/dev/null 2>&1; then
@@ -2723,12 +3150,14 @@ check_setup()
         if [ -z "$_SIP" ]; then
             warn "smartphone_integrator not running"
         else
-            if pids_have_lib "$_SIP" 'libaawusb\.so'; then
+            if pids_have_lib "$_SIP" 'libaawusb\.so|libmhi2q_si\.so'; then
                 ok "smartphone_integrator uses libaawusb (virtual phone)"
+                [ "$(pids_lib_count "$_SIP" 'libmhi2q_si\.so')" -gt 1 ] && \
+                    warn "libmhi2q_si.so mapped twice in smartphone_integrator (USB_HOST_LIB_PATH and LD_PRELOAD loaded two copies)"
             else
                 warn "smartphone_integrator without libaawusb (aaw_off / aawusb_off / start counter, see /tmp/aawusb_si.log)"
             fi
-            if pids_have_lib "$_SIP" 'libaawmcc\.so'; then
+            if pids_have_lib "$_SIP" 'libaawmcc\.so|libmhi2q_si\.so'; then
                 ok "smartphone_integrator has libaawmcc (media connector test for the virtual phone)"
             else
                 warn "smartphone_integrator without libaawmcc - the HMI would not offer the wireless phone"
@@ -2868,7 +3297,14 @@ check_setup()
     fi
     # By PID: the wrapper becomes the stock binary (stock/dio_manager)
     _DP=$(pids_of 'dio_manager')
-    if [ -n "$_DP" ]; then
+    if [ -n "$_DP" ] && pids_have_lib "$_DP" 'libmhi2q_dio\.so'; then
+        [ "$(pids_lib_count "$_DP" 'libmhi2q_dio\.so')" -gt 1 ] && \
+            warn "libmhi2q_dio.so mapped more than once in dio_manager"
+        _HL=$(grep 'pid=' /tmp/rgi_dio.log 2>/dev/null | tail -1 | sed -n 's/.*HOOK_MODULES=\([^ ]*\).*/\1/p')
+        ok "dio_manager has libmhi2q_dio.so loaded (modules of its start: ${_HL:-see /tmp/rgi_dio.log})"
+        pids_have_lib "$_DP" 'libcpproxy\.so|librgi_hook\.so|libwcpstart\.so' && \
+            fail "dio_manager maps libmhi2q_dio.so AND a separate hook library - hooked twice"
+    elif [ -n "$_DP" ]; then
         if pids_have_lib "$_DP" 'libcpproxy.so'; then
             [ "$(pids_lib_count "$_DP" 'libcpproxy.so')" -gt 1 ] && \
                 warn "libcpproxy.so mapped more than once in dio_manager (patched libairplay too?)"
@@ -2887,7 +3323,11 @@ check_setup()
         fi
     fi
     _GP=$(pids_of '/gal')
-    if [ -n "$_GP" ]; then
+    if [ -n "$_GP" ] && pids_have_lib "$_GP" 'libmhi2q_gal\.so'; then
+        ok "gal has libmhi2q_gal.so loaded"
+        pids_have_lib "$_GP" 'libaaproxy\.so|libaawusb\.so' && \
+            fail "gal maps libmhi2q_gal.so AND a separate hook library - hooked twice"
+    elif [ -n "$_GP" ]; then
         if pids_have_lib "$_GP" 'libaaproxy.so'; then
             [ "$(pids_lib_count "$_GP" 'libaaproxy.so')" -gt 1 ] && \
                 warn "libaaproxy.so mapped more than once in gal (patched stock gal?)"
@@ -2912,6 +3352,16 @@ check_setup()
 # ============================================================
 # ARGUMENT
 # ============================================================
+
+# Old crash cores and system logs go at every install (the request of 23.11.2026): the next run
+# starts with none from before, so a core or log found afterwards is from the installed version
+# (the crash watch above counts only cores newer than its stamp anyway).
+clear_old_cores()
+{
+    rm -f /net/mmx/mnt/ota/system/core/*
+    rm -f /net/mmx/mnt/ota/system/logs/*
+    echo "  old crash cores and system logs removed (/mnt/ota/system/core, /mnt/ota/system/logs)"
+}
 
 case "$1" in
 
@@ -2949,6 +3399,7 @@ case "$1" in
     checkfw)
         check_firewall
         check_firewall_wlan
+        check_lte
         [ "$N_FAIL" = 0 ]
         ;;
 
@@ -2961,6 +3412,14 @@ case "$1" in
 
     restorefw)
         restore_firewall
+        ;;
+
+    ltefix)
+        fix_lte
+        ;;
+
+    restorelte)
+        restore_lte
         ;;
 
     fixusb)
@@ -2992,6 +3451,15 @@ case "$1" in
         check_firewall_wlan
         fix_usb
         patch_wifi
+        clear_old_cores
+        ;;
+
+    installmfi|install_local_mfi)
+        install_local_mfi
+        ;;
+
+    removemfi|remove_local_mfi)
+        remove_local_mfi
         ;;
 
     uninstall)
@@ -3012,12 +3480,16 @@ case "$1" in
         echo "  $0 checkfw     firewall only (read-only)"
         echo "  $0 fixfw       allow tcp $ALT_PORT on carplay0 in the pf files (persistent, reboot)"
         echo "  $0 restorefw   put the stock pf files back"
+        echo "  $0 ltefix      optional: Wi-Fi hotspot devices to the internet over LTE (pf.ecm0.conf: data anchors off, NAT to ecm0; persistent, reboot)"
+        echo "  $0 restorelte  take ltefix back"
         echo "  $0 fixusb      no MTP driver for Android phones (0x18d1): Android Auto at cold boot (persistent, reboot)"
         echo "  $0 restoreusb  stock usblauncher.lua again"
         echo "  $0 patchwifi   patched Wi-Fi driver ($WIFIDRVP) over the stock one, stock copy kept (persistent, reboot)"
         echo "  $0 restorewifi stock Wi-Fi driver back (persistent, reboot)"
         echo "  $0 flags [dir] control files from a flags folder (next to this script, /fs/sda0/flags, ...) into /mnt/ota/app"
-        echo "  $0 install     flags + boot hook in servicemgrmibhigh (runs start at every boot)"
+        echo "  $0 install     flags + boot hook in servicemgrmibhigh (runs start at every boot); old cores and system logs removed"
+        echo "  $0 installmfi  local MFi: create $MFI_FLAG, dio_manager.json with the auth on $MFI_DEV (linked from the next start)"
+        echo "  $0 removemfi   local MFi off: remove $MFI_FLAG and its links now (dio_manager back on the chip)"
         echo "  $0 uninstall   put the stock servicemgrmibhigh back"
         exit 1
         ;;
