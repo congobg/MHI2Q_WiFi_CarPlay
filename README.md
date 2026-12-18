@@ -1,5 +1,9 @@
 # CarPlay and Android Auto Wireless for Audi MHI2Q
 
+**Not supported anumore**
+
+Check here -> [Audi_WiFi_SmartPhone_AltScreen](https://github.com/congobg/Audi_WiFi_SmartPhone_AltScreen/)
+
 ![CarPlay and Android Auto Wireless](pictures/BOTH_AVAILABLE.png)
 
 Enable **wireless Apple CarPlay and Android Auto** on compatible Audi MHI2Q MMI units.
